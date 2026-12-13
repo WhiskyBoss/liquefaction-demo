@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>土壤液化模擬｜有效應力、孔隙水壓與安全係數</title>
+<style>
+:root{--bg:#101820;--panel:#1a2634;--panel2:#223243;--ink:#eef4f8;--muted:#a9bccd;--accent:#ffb454;--blue:#4db6e2;--red:#ff6b5e;--green:#58d68d;--line:#35506b}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 8px;max-width:1180px;margin:auto}
+h1{margin:0 0 6px;font-size:clamp(1.5rem,5vw,2.4rem)}
+.sub{color:var(--muted);max-width:62em;margin:0}
+main{max-width:1180px;margin:auto;padding:12px 16px 24px;display:grid;gap:14px}
+@media(min-width:920px){main{grid-template-columns:340px 1fr}.wide{grid-column:1/-1}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.card h2{margin:0 0 10px;font-size:1.05rem;color:var(--accent)}
+label.ctl{display:block;margin:12px 0 2px;font-size:.92rem}
+label.ctl b{float:right;color:var(--blue);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent);height:28px}
+.hint{color:var(--muted);font-size:.82rem;margin:2px 0 0}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}
+button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:9px 14px;font-size:.92rem;cursor:pointer}
+button:hover,button:focus-visible{border-color:var(--accent)}
+button.primary{background:var(--accent);color:#241703;font-weight:700;border-color:var(--accent)}
+canvas{display:block;width:100%;height:auto;background:#0b141d;border-radius:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:8px}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 10px}
+.stat .k{color:var(--muted);font-size:.78rem}
+.stat .v{font-size:1.22rem;font-weight:700;font-variant-numeric:tabular-nums}
+.stat .u{color:var(--muted);font-size:.78rem;font-weight:400}
+#verdict{font-size:1.05rem;font-weight:700;padding:11px 13px;border-radius:10px;border:1px solid var(--line);background:var(--panel2)}
+#verdict.bad{border-color:var(--red);color:#ffd9d4}
+#verdict.warn{border-color:var(--accent);color:#ffe7c4}
+#verdict.good{border-color:var(--green);color:#d6f7e3}
+table{width:100%;border-collapse:collapse;font-size:.88rem;font-variant-numeric:tabular-nums}
+th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--muted);font-weight:600}
+details summary{cursor:pointer;color:var(--accent);font-weight:700}
+code{background:#0b141d;padding:1px 5px;border-radius:5px}
+footer{max-width:1180px;margin:auto;padding:0 16px 30px;color:var(--muted);font-size:.85rem}
+.legend{display:flex;flex-wrap:wrap;gap:12px;color:var(--muted);font-size:.83rem;margin-top:8px}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:4px}
+</style>
+</head>
+<body>
+<header>
+<h1>🌊 土壤液化模擬</h1>
+<p class="sub">地震搖晃時，飽和鬆砂中的孔隙水來不及排出，超額孔隙水壓上升、有效應力趨近於零，砂土暫時像液體一樣失去強度——建築下陷傾斜、地面噴砂冒水。用下面的滑桿調整震度、地下水與砂土密實度，按「開始地震」看整個過程。</p>
+</header>
+<main>
+<section class="card" aria-label="控制面板">
+<h2>地震與地層參數</h2>
+<label class="ctl" for="pga">地表加速度 PGA <b><span id="pgaVal"></span> g</b></label>
+<input id="pga" type="range" min="0.05" max="0.60" step="0.01" value="0.30">
+<p class="hint">0.1g 約中度搖晃；0.3g 以上為強震等級。</p>
+<label class="ctl" for="mw">地震規模 Mw <b><span id="mwVal"></span></b></label>
+<input id="mw" type="range" min="5.5" max="8.0" step="0.1" value="7.0">
+<p class="hint">規模主要決定搖晃持續時間與等效循環次數 N<sub>eq</sub>。</p>
+<label class="ctl" for="gw">地下水位深度 <b><span id="gwVal"></span> m</b></label>
+<input id="gw" type="range" min="0.5" max="8" step="0.1" value="1.5">
+<label class="ctl" for="dr">砂土相對密度 Dr <b><span id="drVal"></span> %</b></label>
+<input id="dr" type="range" min="20" max="90" step="1" value="40">
+<p class="hint">Dr 越低越鬆散，抗液化強度越低（本模型由 Dr 推估 SPT N 值）。</p>
+<label class="ctl" for="fc">細粒料含量 FC <b><span id="fcVal"></span> %</b></label>
+<input id="fc" type="range" min="0" max="35" step="1" value="5">
+<label class="ctl" for="thick">砂層厚度 <b><span id="thickVal"></span> m</b></label>
+<input id="thick" type="range" min="2" max="10" step="0.5" value="7">
+<p class="hint">砂層自地表下 1 m（表土層）起算。</p>
+<label class="ctl" for="floors">建築樓層數 <b><span id="floorsVal"></span> 層</b></label>
+<input id="floors" type="range" min="1" max="12" step="1" value="4">
+<div class="btnrow">
+<button id="quakeBtn" class="primary" type="button">▶ 開始地震</button>
+<button id="resetBtn" type="button">↺ 重置</button>
+</div>
+<h2 style="margin-top:16px">情境預設</h2>
+<div class="btnrow">
+<button type="button" data-preset="loose">鬆砂＋淺地下水＋強震</button>
+<button type="button" data-preset="dense">密實砂土</button>
+<button type="button" data-preset="deepgw">深地下水位</button>
+<button type="button" data-preset="mild">小地震</button>
+<button type="button" data-preset="great">大地震長搖晃</button>
+</div>
+<p class="hint">預設為教學情境，不對應任何特定歷史地震或地點。</p>
+</section>
+
+<section class="card" aria-label="模擬畫面">
+<h2>地層剖面與建築反應 <span id="clock" style="color:var(--muted);font-weight:400"></span></h2>
+<canvas id="scene" width="760" height="520" aria-label="土壤液化剖面動畫"></canvas>
+<div class="legend">
+<span><span class="sw" style="background:#8a6f4d"></span>表土層（不液化）</span>
+<span><span class="sw" style="background:#d9b878"></span>砂層</span>
+<span><span class="sw" style="background:#e2543e"></span>液化區（r<sub>u</sub> 高）</span>
+<span><span class="sw" style="background:#3d7ea6"></span>地下水位以下</span>
+</div>
+<p id="verdict" role="status"></p>
+<div class="stats" id="stats"></div>
+</section>
+
+<section class="card wide" aria-label="深度剖面">
+<h2>深度剖面：循環應力比 CSR、抗液化強度 CRR、安全係數 FS 與孔壓比 r<sub>u</sub></h2>
+<canvas id="chart" width="1100" height="360" aria-label="深度剖面圖"></canvas>
+<div style="overflow-x:auto;margin-top:10px">
+<table id="profileTable">
+<thead><tr><th>深度 (m)</th><th>總應力 σ<sub>v</sub> (kPa)</th><th>孔隙水壓 u (kPa)</th><th>有效應力 σ′<sub>v</sub> (kPa)</th><th>CSR</th><th>CRR</th><th>FS</th><th>r<sub>u</sub>（目前）</th></tr></thead>
+<tbody></tbody>
+</table>
+</div>
+</section>
+
+<section class="card wide">
+<details>
+<summary>模型說明（簡化假設與公式）</summary>
+<ul>
+<li><b>有效應力原理</b>：σ′<sub>v</sub> = σ<sub>v</sub> − u。液化時超額孔壓 Δu 使 σ′<sub>v</sub> → 0，砂土剪力強度隨之消失。孔壓比 r<sub>u</sub> = Δu / σ′<sub>v0</sub>，r<sub>u</sub> = 1 即完全液化。</li>
+<li><b>簡化評估法（Seed–Idriss）</b>：循環應力比 <code>CSR = 0.65·(PGA/g)·(σv/σ′v)·rd</code>，深度折減係數 r<sub>d</sub> 採 Liao–Whitman 式；抗液化強度 CRR<sub>7.5</sub> 採 Idriss–Boulanger 由 (N<sub>1</sub>)<sub>60cs</sub> 推估的經驗式，N 值再由相對密度 Dr 以 N ≈ 60·(Dr/100)² 近似（Skempton 關係的簡化），細粒料修正 ΔN 採 Idriss–Boulanger 式；規模修正係數 MSF = 6.9·e<sup>−Mw/4</sup> − 0.058（上限 1.8）。安全係數 FS = CRR<sub>7.5</sub>·MSF / CSR，FS &lt; 1 表示預測液化。</li>
+<li><b>孔壓累積</b>：採 Seed 孔壓模式 r<sub>u</sub> = (2/π)·arcsin[(N/N<sub>liq</sub>)<sup>1/(2α)</sup>]，α = 0.7；液化所需循環數 N<sub>liq</sub> 由抗液化曲線斜率 b = 0.34 反推（N<sub>liq</sub> = N<sub>eq</sub>·FS<sup>1/b</sup>），等效循環數 N<sub>eq</sub> 依規模查表內插。搖晃停止後孔壓以指數衰減消散（時間常數依細粒料與密實度調整，動畫時間經加速）。</li>
+<li><b>沉陷</b>：液化後體積應變以 Ishihara–Yoshimine 圖表的簡化擬合式估計（FS 與 Dr 的函數），沉陷量 = 應變 × 液化層厚度；傾斜假設差異沉陷為總沉陷的 40%（地層不均勻的示意值）。建築載重以每層 12 kPa、隨深度衰減的附加應力計入 σ<sub>v</sub> 與 σ′<sub>v</sub>。</li>
+<li><b>未涵蓋</b>：側向擴展（lateral spreading）、上浮、樁基礎、土層分層細節、K<sub>σ</sub> 覆土修正、場址效應與地下水流動等。本頁為教學用簡化模型，<b>不是</b>地工評估，也不能用來預測任何地點的液化危害；實際評估需鑽探、SPT/CPT 與專業分析。</li>
+</ul>
+</details>
+</section>
+</main>
+<footer>
+<p>免責聲明：本網站為非營利教育用途的簡化模擬，參數與公式經大幅簡化，結果僅供理解土壤液化原理，不得作為工程設計、地工評估或災害預測依據。</p>
+</footer>
+<script>
+(function(){
+'use strict';
+var GAMMA_W=9.81; // kN/m3
+var CRUST=1.0;    // m, non-liquefiable topsoil
+var MAX_DEPTH=12;
+
+var params={pga:0.30,mw:7.0,gw:1.5,dr:40,fc:5,thick:7,floors:4};
+var state={phase:'idle',t:0,ruMax:0,settlementCm:0,tiltDeg:0,shakeOffset:0,boils:0};
+var PRESETS={
+ loose:{pga:0.38,mw:7.2,gw:1.0,dr:30,fc:5,thick:8,floors:5},
+ dense:{pga:0.30,mw:7.0,gw:1.5,dr:85,fc:5,thick:7,floors:4},
+ deepgw:{pga:0.35,mw:7.0,gw:7.5,dr:35,fc:5,thick:6,floors:4},
+ mild:{pga:0.08,mw:5.8,gw:1.5,dr:40,fc:5,thick:7,floors:4},
+ great:{pga:0.45,mw:8.0,gw:1.2,dr:45,fc:10,thick:9,floors:6}
+};
+
+function clamp(x,a,b){return Math.min(b,Math.max(a,x));}
+function gammaSat(p){return 18.2+0.02*p.dr;}        // kN/m3
+function gammaMoist(p){return gammaSat(p)-1.2;}
+function sptN(p){return 60*Math.pow(p.dr/100,2);}    // (N1)60 approx from Dr
+function finesDelta(fc){var f=fc+0.1;return Math.exp(1.63+9.7/f-Math.pow(15.7/f,2));}
+function nCleanSand(p){return sptN(p)+finesDelta(p.fc);}
+function crr75(p){
+  var n=Math.min(nCleanSand(p),40);
+  var v=Math.exp(n/14.1+Math.pow(n/126,2)-Math.pow(n/23.6,3)+Math.pow(n/25.4,4)-2.8);
+  return Math.min(v,0.65);
+}
+function msf(mw){return Math.min(1.8,6.9*Math.exp(-mw/4)-0.058);}
+function rd(z){return z<=9.15?1-0.00765*z:Math.max(0.3,1.174-0.0267*z);}
+var NEQ_TABLE=[[5.5,5],[6,8],[6.5,12],[7,16],[7.5,20],[8,26],[8.5,30]];
+function nEq(mw){
+  if(mw<=NEQ_TABLE[0][0])return NEQ_TABLE[0][1];
+  for(var i=1;i<NEQ_TABLE.length;i++){
+    if(mw<=NEQ_TABLE[i][0]){
+      var a=NEQ_TABLE[i-1],b=NEQ_TABLE[i];
+      return a[1]+(b[1]-a[1])*(mw-a[0])/(b[0]-a[0]);
+    }
+  }
+  return NEQ_TABLE[NEQ_TABLE.length-1][1];
+}
+function shakeDuration(p){return nEq(p.mw)/0.8;} // s, ~0.8 equivalent cycles/s
+function buildingQ(p,z){var q=p.floors*12;return q/(1+z/6);} // kPa, attenuating surcharge
+
+// Stresses at depth z (m). Building surcharge adds to both total and effective stress.
+function stresses(p,z){
+  var gm=gammaMoist(p),gs=gammaSat(p),gw=p.gw;
+  var sigma;
+  if(z<=gw)sigma=gm*z;
+  else sigma=gm*gw+gs*(z-gw);
+  var u=GAMMA_W*Math.max(0,z-gw);
+  var q=buildingQ(p,z);
+  sigma+=q;
+  var sigmaEff=sigma-u;
+  return {sigma:sigma,u:u,sigmaEff:sigmaEff,saturated:z>gw};
+}
+function inSand(p,z){return z>=CRUST&&z<=CRUST+p.thick;}
+function csrAt(p,z){
+  var s=stresses(p,z);
+  if(s.sigmaEff<=0)return Infinity;
+  return 0.65*p.pga*(s.sigma/s.sigmaEff)*rd(z);
+}
+function crrAt(p){return crr75(p)*msf(p.mw);}
+function fsAt(p,z){
+  if(!inSand(p,z)||z<=p.gw)return Infinity; // unsaturated or outside sand: no liquefaction
+  var csr=csrAt(p,z);
+  return csr>0?crrAt(p)/csr:Infinity;
+}
+// Cycles needed to liquefy at a depth with factor of safety fs.
+function nLiq(p,fs){return nEq(p.mw)*Math.pow(fs,1/0.34);}
+function ruFromCycles(n,nl){
+  if(n<=0)return 0;
+  if(n>=nl)return 1;
+  return (2/Math.PI)*Math.asin(Math.pow(n/nl,1/(2*0.7)));
+}
+function dissipationTau(p){return 15+p.fc*1.5+(100-p.dr)*0.3;} // s (animation timescale)
+
+// ru at depth z, time t (s since quake start). Pure function of params.
+function ruAt(p,z,t){
+  var fs=fsAt(p,z);
+  if(!isFinite(fs)||t<=0)return 0;
+  var dur=shakeDuration(p);
+  var cycles=Math.min(t,dur)*0.8;
+  var ru=ruFromCycles(cycles,nLiq(p,fs));
+  if(t>dur)ru*=Math.exp(-(t-dur)/dissipationTau(p));
+  return clamp(ru,0,1);
+}
+function profile(p,t){
+  var rows=[];
+  for(var z=0.5;z<=MAX_DEPTH+1e-9;z+=0.5){
+    var s=stresses(p,z),fs=fsAt(p,z);
+    rows.push({z:z,sigma:s.sigma,u:s.u,sigmaEff:s.sigmaEff,
+      csr:csrAt(p,z),crr:crrAt(p),fs:fs,ru:ruAt(p,z,t||0),
+      saturated:s.saturated,inSand:inSand(p,z)});
+  }
+  return rows;
+}
+function liquefiedThickness(p){
+  var h=0,dz=0.1;
+  for(var z=CRUST;z<=CRUST+p.thick;z+=dz)if(fsAt(p,z)<1)h+=dz;
+  return h;
+}
+function volumetricStrain(p){ // fraction, Ishihara-Yoshimine-style simplified fit
+  var fsMin=critical(p).fs;
+  if(!isFinite(fsMin))return 0;
+  var base=4.5*Math.exp(-p.dr/35); // % at FS~0.6, loose soil
+  var factor=clamp((1.2-fsMin)/0.6,0,1.5);
+  return Math.min(6,base*factor)/100;
+}
+function finalSettlementCm(p){
+  var h=liquefiedThickness(p);
+  if(h<=0)return 0;
+  return volumetricStrain(p)*h*100;
+}
+function critical(p){ // minimum-FS saturated sand depth
+  var best={z:null,fs:Infinity};
+  for(var z=CRUST;z<=CRUST+p.thick;z+=0.1){
+    var fs=fsAt(p,z);
+    if(fs<best.fs)best={z:z,fs:fs};
+  }
+  return best;
+}
+function verdict(p){
+  var c=critical(p);
+  if(!isFinite(c.fs))return {level:'good',text:'砂層位於地下水位以上（或無飽和砂層）：不發生液化。'};
+  if(c.fs<0.9)return {level:'bad',text:'FS = '+c.fs.toFixed(2)+'（深度約 '+c.z.toFixed(1)+' m）：預測液化，建築可能明顯下陷傾斜並出現噴砂。'};
+  if(c.fs<1.1)return {level:'warn',text:'FS = '+c.fs.toFixed(2)+'（深度約 '+c.z.toFixed(1)+' m）：接近液化門檻，孔壓大幅上升、強度顯著降低。'};
+  if(c.fs<1.3)return {level:'warn',text:'FS = '+c.fs.toFixed(2)+'（深度約 '+c.z.toFixed(1)+' m）：液化可能性低，但孔壓仍會上升。'};
+  return {level:'good',text:'FS = '+c.fs.toFixed(2)+'（深度約 '+c.z.toFixed(1)+' m）：抗液化安全係數充足，預測不液化。'};
+}
+
+// ---- simulation state ----
+function reset(){state.phase='idle';state.t=0;state.ruMax=0;state.settlementCm=0;state.tiltDeg=0;state.shakeOffset=0;state.boils=0;render();}
+function startQuake(){state.phase='shaking';state.t=0;state.ruMax=0;state.settlementCm=0;state.tiltDeg=0;}
+function step(dt){
+  if(state.phase==='idle')return state;
+  state.t+=dt;
+  var dur=shakeDuration(params);
+  var c=critical(params);
+  var ruCrit=isFinite(c.fs)?ruAt(params,c.z,state.t):0;
+  if(state.t<=dur){
+    state.phase='shaking';
+    state.shakeOffset=Math.sin(state.t*2*Math.PI*1.6)*params.pga*26*(0.4+0.6*Math.min(1,state.t/2));
+  }else{
+    state.phase=ruCrit>0.02?'dissipating':'done';
+    state.shakeOffset=0;
+  }
+  state.ruMax=Math.max(state.ruMax,ruCrit);
+  // Settlement: ~30% during shaking (as ru builds), remainder as pore pressure dissipates.
+  var fin=finalSettlementCm(params);
+  var progress;
+  if(state.t<=dur)progress=0.3*state.ruMax;
+  else{
+    var diss=1-Math.exp(-(state.t-dur)/dissipationTau(params));
+    progress=Math.min(1,0.3*state.ruMax+0.7*diss*(state.ruMax>0.5?1:state.ruMax*1.4));
+  }
+  state.settlementCm=fin*clamp(progress,0,1);
+  var width=10; // m building width
+  state.tiltDeg=Math.atan((0.4*state.settlementCm/100)/width)*180/Math.PI;
+  state.boils=(state.ruMax>0.9&&params.gw<3)?Math.round(3+params.pga*10):0;
+  return state;
+}
+
+// ---- UI ----
+var $=function(id){return document.getElementById(id);};
+var FIELDS=[['pga',2],['mw',1],['gw',1],['dr',0],['fc',0],['thick',1],['floors',0]];
+function syncLabels(){
+  FIELDS.forEach(function(f){$(f[0]+'Val').textContent=params[f[0]].toFixed(f[1]);});
+}
+function syncInputs(){FIELDS.forEach(function(f){$(f[0]).value=params[f[0]];});syncLabels();}
+function setParams(patch){
+  Object.keys(patch).forEach(function(k){if(k in params)params[k]=patch[k];});
+  syncInputs();render();
+}
+function fmt(x,d){return isFinite(x)?x.toFixed(d):'—';}
+function renderStats(){
+  var c=critical(params),s=c.z?stresses(params,c.z):null;
+  var ruNow=c.z?ruAt(params,c.z,state.t):0;
+  var items=[
+    ['安全係數 FS（最弱深度）',fmt(c.fs,2),''],
+    ['循環應力比 CSR',c.z?fmt(csrAt(params,c.z),3):'—',''],
+    ['抗液化強度 CRR',fmt(crrAt(params),3),''],
+    ['(N₁)₆₀cs 推估',fmt(nCleanSand(params),1),'擊'],
+    ['等效循環數 N_eq',fmt(nEq(params.mw),0),'次'],
+    ['搖晃持續時間',fmt(shakeDuration(params),0),'秒'],
+    ['孔壓比 r_u（目前）',fmt(ruNow,2),''],
+    ['r_u 最大值',fmt(state.ruMax,2),''],
+    ['有效應力 σ′v（最弱深度）',s?fmt(s.sigmaEff*(1-ruNow),0):'—','kPa'],
+    ['液化層厚度',fmt(liquefiedThickness(params),1),'m'],
+    ['預估沉陷量',fmt(state.settlementCm,1),'cm'],
+    ['建築傾斜',fmt(state.tiltDeg,2),'°']
+  ];
+  $('stats').innerHTML=items.map(function(it){
+    return '<div class="stat"><div class="k">'+it[0]+'</div><div class="v">'+it[1]+' <span class="u">'+it[2]+'</span></div></div>';
+  }).join('');
+  var v=verdict(params),el=$('verdict');
+  el.textContent=v.text;el.className=v.level;
+  var phaseTxt={idle:'尚未發生地震',shaking:'搖晃中',dissipating:'孔壓消散中',done:'地震結束'}[state.phase];
+  $('clock').textContent='— '+phaseTxt+(state.phase!=='idle'?'，t = '+state.t.toFixed(1)+' 秒':'');
+  // profile table every 1 m
+  var rows=profile(params,state.t).filter(function(r){return Math.abs(r.z-Math.round(r.z))<1e-9;});
+  $('profileTable').querySelector('tbody').innerHTML=rows.map(function(r){
+    return '<tr><td>'+r.z.toFixed(0)+(r.inSand?'':'（非砂層）')+'</td><td>'+fmt(r.sigma,0)+'</td><td>'+fmt(r.u,0)+'</td><td>'+fmt(r.sigmaEff*(1-r.ru),0)+'</td><td>'+fmt(r.csr,3)+'</td><td>'+fmt(r.crr,3)+'</td><td>'+fmt(r.fs,2)+'</td><td>'+fmt(r.ru,2)+'</td></tr>';
+  }).join('');
+}
+function ctx2d(id){try{var c=$(id);return c&&c.getContext?c.getContext('2d'):null;}catch(e){return null;}}
+function drawScene(){
+  var cv=$('scene'),ctx=ctx2d('scene');if(!ctx)return;
+  var W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+  var groundY=150,scale=(H-groundY-16)/MAX_DEPTH; // px per m
+  var shake=state.shakeOffset;
+  // sky
+  ctx.fillStyle='#16283a';ctx.fillRect(0,0,W,groundY);
+  // soil layers
+  var sandBot=CRUST+params.thick;
+  function layer(z0,z1,color){ctx.fillStyle=color;ctx.fillRect(0,groundY+z0*scale,W,(z1-z0)*scale);}
+  layer(0,CRUST,'#8a6f4d');
+  layer(CRUST,Math.min(sandBot,MAX_DEPTH),'#d9b878');
+  if(sandBot<MAX_DEPTH)layer(sandBot,MAX_DEPTH,'#6e5a44');
+  // saturated tint + liquefaction red overlay by ru
+  ctx.fillStyle='rgba(61,126,166,0.35)';
+  ctx.fillRect(0,groundY+params.gw*scale,W,(MAX_DEPTH-params.gw)*scale);
+  for(var z=CRUST;z<sandBot;z+=0.25){
+    var ru=ruAt(params,z+0.125,state.t);
+    if(ru>0.03){ctx.fillStyle='rgba(226,84,62,'+(ru*0.75).toFixed(3)+')';
+      ctx.fillRect(0,groundY+z*scale,W,0.25*scale+1);}
+  }
+  // sand grains jitter when shaking
+  ctx.fillStyle='rgba(90,70,40,0.55)';
+  for(var i=0;i<260;i++){
+    var gx=(i*97)%W, gz=CRUST+((i*53)%Math.max(1,(sandBot-CRUST)*10))/10;
+    var jx=state.phase==='shaking'?Math.sin(state.t*20+i)*params.pga*6:0;
+    ctx.fillRect(gx+jx,groundY+gz*scale,3,3);
+  }
+  // water table
+  ctx.strokeStyle='#4db6e2';ctx.lineWidth=2;ctx.setLineDash([8,5]);
+  ctx.beginPath();ctx.moveTo(0,groundY+params.gw*scale);ctx.lineTo(W,groundY+params.gw*scale);ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle='#bfe6f7';ctx.font='13px sans-serif';
+  ctx.fillText('地下水位 '+params.gw.toFixed(1)+' m',10,groundY+params.gw*scale-6);
+  // depth ticks
+  ctx.fillStyle='#dfe9f2';
+  for(var d=0;d<=MAX_DEPTH;d+=2)ctx.fillText(d+' m',W-42,groundY+d*scale+4);
+  // building (sinks + tilts + shakes)
+  var bw=170,bh=26+params.floors*17,bx=W/2-bw/2+shake;
+  var sinkPx=Math.min(46,state.settlementCm*0.55);
+  var by=groundY-bh+sinkPx;
+  ctx.save();
+  ctx.translate(bx+bw/2,groundY+sinkPx);
+  ctx.rotate(state.tiltDeg*Math.PI/180);
+  ctx.translate(-bw/2,-bh);
+  ctx.fillStyle='#c8d4de';ctx.fillRect(0,0,bw,bh);
+  ctx.strokeStyle='#5a6b78';ctx.strokeRect(0,0,bw,bh);
+  ctx.fillStyle='#33506b';
+  for(var f=0;f<params.floors;f++)for(var wnd=0;wnd<5;wnd++)
+    ctx.fillRect(14+wnd*32,bh-24-f*17,18,11);
+  ctx.fillStyle='#8a4b3a';ctx.fillRect(-6,-10,bw+12,10); // roof
+  ctx.restore();
+  // foundation
+  ctx.fillStyle='#7d8b96';ctx.fillRect(bx-8,groundY+sinkPx-4,bw+16,8);
+  // ground line
+  ctx.strokeStyle='#e8dcc4';ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(0,groundY);ctx.lineTo(W,groundY);ctx.stroke();
+  // sand boils
+  if(state.boils>0&&state.phase!=='idle'){
+    ctx.fillStyle='#e8d9ae';
+    for(var b=0;b<state.boils;b++){
+      var px=40+((b*131)%(W-80));
+      if(Math.abs(px-W/2)<bw/2+16)px+=bw/2+40;
+      var ph=16+((b*37)%22)*(0.6+0.4*Math.sin(state.t*6+b));
+      ctx.beginPath();ctx.ellipse(px,groundY,16,5,0,0,Math.PI*2);ctx.fill();
+      ctx.fillRect(px-3,groundY-ph,6,ph);
+      ctx.beginPath();ctx.arc(px,groundY-ph,6,0,Math.PI*2);ctx.fill();
+    }
+    ctx.fillStyle='#ffe7c4';ctx.fillText('噴砂冒水（sand boils）',14,groundY-12);
+  }
+  // ru gauge
+  var c=critical(params),ruNow=c.z?ruAt(params,c.z,state.t):0;
+  ctx.fillStyle='#0b141d';ctx.fillRect(12,12,196,54);
+  ctx.strokeStyle='#35506b';ctx.strokeRect(12,12,196,54);
+  ctx.fillStyle='#eef4f8';ctx.fillText('孔壓比 r_u（最弱深度）',20,32);
+  ctx.fillStyle='#223243';ctx.fillRect(20,40,180,14);
+  ctx.fillStyle=ruNow>0.9?'#ff6b5e':ruNow>0.6?'#ffb454':'#58d68d';
+  ctx.fillRect(20,40,180*clamp(ruNow,0,1),14);
+  ctx.fillStyle='#eef4f8';ctx.fillText(ruNow.toFixed(2),168,32);
+}
+function drawChart(){
+  var cv=$('chart'),ctx=ctx2d('chart');if(!ctx)return;
+  var W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+  var x0=70,x1=W-30,y0=26,y1=H-36;
+  var maxV=1.6;
+  function X(v){return x0+(x1-x0)*clamp(v,0,maxV)/maxV;}
+  function Y(z){return y0+(y1-y0)*z/MAX_DEPTH;}
+  ctx.font='12px sans-serif';
+  // water table shading
+  ctx.fillStyle='rgba(61,126,166,0.18)';
+  ctx.fillRect(x0,Y(params.gw),x1-x0,Y(MAX_DEPTH)-Y(params.gw));
+  ctx.strokeStyle='#35506b';ctx.strokeRect(x0,y0,x1-x0,y1-y0);
+  ctx.fillStyle='#a9bccd';
+  for(var d=0;d<=MAX_DEPTH;d+=2)ctx.fillText(d+' m',x0-40,Y(d)+4);
+  for(var v=0;v<=maxV;v+=0.4)ctx.fillText(v.toFixed(1),X(v)-8,y1+18);
+  // FS=1 line
+  ctx.strokeStyle='#ff6b5e';ctx.setLineDash([6,4]);
+  ctx.beginPath();ctx.moveTo(X(1),y0);ctx.lineTo(X(1),y1);ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle='#ff9d92';ctx.fillText('FS = 1',X(1)+5,y0+14);
+  var rows=profile(params,state.t);
+  function line(get,color,width){
+    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();var started=false;
+    rows.forEach(function(r){var val=get(r);if(!isFinite(val)){started=false;return;}
+      var px=X(val),py=Y(r.z);if(!started){ctx.moveTo(px,py);started=true;}else ctx.lineTo(px,py);});
+    ctx.stroke();ctx.lineWidth=1;
+  }
+  line(function(r){return r.csr;},'#ffb454',2);
+  line(function(r){return r.crr;},'#58d68d',2);
+  line(function(r){return r.fs;},'#4db6e2',2.5);
+  line(function(r){return r.ru;},'#ff6b5e',2);
+  ctx.fillStyle='#ffb454';ctx.fillText('— CSR',x0+10,y0+16);
+  ctx.fillStyle='#58d68d';ctx.fillText('— CRR',x0+70,y0+16);
+  ctx.fillStyle='#4db6e2';ctx.fillText('— FS',x0+130,y0+16);
+  ctx.fillStyle='#ff6b5e';ctx.fillText('— r_u',x0+180,y0+16);
+  ctx.fillStyle='#a9bccd';ctx.fillText('藍色底紋＝地下水位以下；FS 僅在飽和砂層內定義',x0+240,y0+16);
+}
+function render(){renderStats();drawScene();drawChart();}
+
+FIELDS.forEach(function(f){
+  $(f[0]).addEventListener('input',function(e){params[f[0]]=parseFloat(e.target.value);syncLabels();render();});
+});
+$('quakeBtn').addEventListener('click',function(){startQuake();render();});
+$('resetBtn').addEventListener('click',function(){reset();});
+Array.prototype.forEach.call(document.querySelectorAll('[data-preset]'),function(btn){
+  btn.addEventListener('click',function(){setParams(PRESETS[btn.getAttribute('data-preset')]);reset();});
+});
+
+var lastTs=null;
+function loop(ts){
+  if(lastTs!==null&&(state.phase==='shaking'||state.phase==='dissipating')){
+    step(Math.min(0.05,(ts-lastTs)/1000));
+    render();
+  }
+  lastTs=ts;
+  if(typeof requestAnimationFrame==='function')requestAnimationFrame(loop);
+}
+syncInputs();render();
+if(typeof requestAnimationFrame==='function')requestAnimationFrame(loop);
+
+window.__app={
+  params:params,state:state,presets:PRESETS,
+  setParams:setParams,reset:reset,startQuake:startQuake,step:step,
+  stresses:stresses,csrAt:csrAt,crrAt:crrAt,crr75:crr75,fsAt:fsAt,msf:msf,rd:rd,
+  nEq:nEq,nLiq:nLiq,ruFromCycles:ruFromCycles,ruAt:ruAt,profile:profile,
+  critical:critical,liquefiedThickness:liquefiedThickness,
+  volumetricStrain:volumetricStrain,finalSettlementCm:finalSettlementCm,
+  shakeDuration:shakeDuration,dissipationTau:dissipationTau,verdict:verdict,
+  sptN:sptN,nCleanSand:nCleanSand,finesDelta:finesDelta,gammaSat:gammaSat
+};
+})();
+</script>
+</body>
+</html>
